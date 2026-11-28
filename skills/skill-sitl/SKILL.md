@@ -40,7 +40,12 @@ THR_MAX to the same thrust-to-weight. `aero` {...} passes raw SIM_Plane keys and
 - Control derivatives (roll damping, aileron and elevator power) stay SITL's. The autopilot is
   not tuned for the aircraft: bank and altitude overshoots point to a TUNE, not to a crash.
 - The take-off is a runway roll. A hand- or bungee-launched model lifts off at the same speed,
-  but the ground roll does not apply to it.
+  but the ground roll does not apply to it. `ground_roll_m` is not a runway length either: on the
+  ground SITL's plane brakes with a linear 0.3 V friction (SIM_Plane.cpp) and has no wheels, so it
+  rolls hundreds of metres. Runway distances come from `simulate(kind="landing_gear")` (skill-aero-sim).
+- Landing gear: `SERVOn_FUNCTION 29` + `LGR_OPTIONS 3` retract after take-off and deploy on landing
+  (statustext "LandingGear: RETRACT / DEPLOY"); the gear drag is not in the SITL physics, run the
+  mission once with `CD0` + the extended gear dCD (worst case) and once with the retracted one.
 - Constant thrust: an EDF loses thrust with speed, so climb and top speed here are optimistic.
   The cruise power is recomputed from momentum theory at the cruise speed (`edf_exit_area_m2`,
   `edf_efficiency` = fan x motor), without the intake losses.

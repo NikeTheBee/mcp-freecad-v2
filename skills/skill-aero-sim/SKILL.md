@@ -19,6 +19,7 @@ No geometry: every input is a number. Offline (no weather, no download). Pass `l
 | `rocket_flight` | RocketPy 6-DOF to apogee | `thrust_curve` [[t, N]...], `propellant_mass_kg`, `radius_m`, `dry_mass_kg` (without motor), `cg_m`, `inertia_kg_m2`, `cd` or `drag_curve` [[mach, cd]...], `nose` {length_m, kind, tip_position_m}, `fins` {n, root_chord_m, tip_chord_m, span_m, position_m}, `rail_length_m`, `inclination_deg` (85) | `apogee_m` (above ground), `max_speed_m_s`, `max_acceleration_g`, `rail_exit_velocity_m_s`, `static_margin_rail_exit_cal` |
 | `fluid_props` | CoolProp | `fluid` (Water, Nitrogen, NitrousOxide...), `T_C` or `T_K`, `p_bar` | `density_kg_m3`, `viscosity_Pa_s`, `cp_J_kgK`, `p_sat_bar`, `T_sat_K` |
 | `control_surface` | Glauert thin-airfoil theory (closed-form flap loading) | `flap_chord_ratio` (c_f/c), `chord_m` (local mean), `flap_span_m`, `speed_m_s` (top speed), `deflection_deg` (20), `alpha_deg` (5, local), `horn_to_arm_ratio`, `servo_stall_torque_kgcm`, `viscous_factor` (1) | `tau`, `Cl_delta_per_rad`, `Ch_alpha_per_rad`, `Ch_delta_per_rad`, `hinge_moment_Nm`, `servo_torque_kgcm`, `servo_margin` |
+| `landing_gear` | ground-roll ODE m dV/dt = T(V) - D(V) - mu (W - L), integrated in V; Hoerner drag build-up; tricycle geometry | `mass_kg`, `wing_area_m2`, `CD0`, `k_induced`, `CL_alpha_per_rad`, `CL_0`, `ground_attitude_deg`, `CL_max`, `rotate_speed_m_s` (1.1 Vs), `touchdown_speed_m_s` (1.15 Vs), `static_thrust_N`, `exit_velocity_m_s` (T = T0 (1 - V/Ve)), `mu_roll` (0.04), `mu_landing`, `idle_thrust_N`, `gear_extended` / `gear_retracted` [{kind strut/wheel/cavity/fairing, n, d_m, l_m / w_m / area_m2, cd?}], `interference_factor` (1.2), `approach_speed_m_s`, `geometry` {cg [x, z], ground_z, main_axle_x, nose_axle_x, main_track_m, tail_points [[x, z]...]} (m, x aft, z up) | `gear_delta_CD_extended`, `gear_delta_CD_retracted`, `takeoff_ground_roll_m`, `takeoff_time_s`, `alpha_liftoff_deg`, `landing_roll_m`, `tip_back_deg`, `overturn_deg`, `nose_load_fraction`, `tail_strike_deg`, `tail_strike_margin_deg`, `gear_drag_at_approach_N` |
 
 Rocket positions are in m **from the tail** (nozzle exit = 0). Nose `tip_position_m` = rocket length.
 Fin `position_m` = leading edge of the root chord.
@@ -58,6 +59,10 @@ hardware.
 | Argon through the Cantera expansion: c*, CF_vac 1.5, Isp_vac | exact | 0.2 % |
 | RocketPy, vertical flight, no drag, constant thrust: apogee, v at burnout, a max | closed form | 0.5 % |
 | Water at 25 degC: 997.05 kg/m3, 890.0 uPa s; p_sat at 100 degC 1.01418 bar | IAPWS-95/2008 | 1e-4 |
+| Ground roll, constant force: s = V^2/2a, t = V/a | exact | 1e-6 |
+| Ground roll with quadratic drag (takeoff and landing): s = ln(A/(A - BV^2))/2B | Anderson, Aircraft Performance and Design 6.7 | 1e-6 |
+| Tricycle geometry: tip-back, nose load, overturn, tail strike | Currey, Aircraft Landing Gear Design ch. 3 | 1e-6 |
+| Gear drag build-up arithmetic | Hoerner coefficients | 1e-5 |
 
 ### Control surfaces and servos
 `control_surface` sizes a servo: worst case = top speed, full deflection and the largest local angle
@@ -66,3 +71,13 @@ trailing edge): keep `viscous_factor` 1 unless a sourced test says otherwise, an
 margin of 2. A horn / servo-arm ratio r divides the torque by r and multiplies the servo travel by r.
 Validated on Glauert's closed form (tau at c_f/c 0.25 = 1/3 + sqrt(3)/(2 pi)) and on the full-chord
 flap, which is the plate's leading-edge moment (-pi/2 per rad).
+
+### Landing gear
+`landing_gear` answers "where does it roll, where does it lift off, what does the gear cost in drag".
+Usual criteria (Currey, Raymer): tip-back >= 15 deg and larger than the tail-strike angle; overturn
+<= 63 deg; nose wheel 8-15 % of the weight (5 % minimum for steering); liftoff incidence at least 2 deg
+below the tail strike. The roll is rigid gear, level runway, no wind, liftoff at the rotation speed:
+add a margin for grass, slope and tail wind. Without brakes the landing roll is long (rolling friction
+and drag only): say so. The ArduPilot SITL plane is NOT a ground-roll reference: on the ground it
+applies a linear 0.3 V friction (SIM_Plane.cpp), so its runway distance is an artefact.
+

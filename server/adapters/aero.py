@@ -8,6 +8,8 @@ Kinds (no geometry; every input is a number in `inp`):
 - combustion     Cantera chemical equilibrium (HP) of a liquid/gas propellant pair + CEA-style expansion
 - rocket_flight  RocketPy 6-DOF flight to apogee, standard atmosphere only (offline)
 - fluid_props    CoolProp (HEOS) properties of a named fluid at T, p
+- control_surface Glauert hinge moments and servo torque of a plain flap
+- landing_gear   tricycle gear geometry, gear drag build-up, takeoff and landing ground rolls
 
 Units: SI unless the key says otherwise. Angles in degrees (`alpha_deg`, `sweep_le_deg`, ...);
 pressures in bar (`pc_bar`, `pa_bar`, `p_bar`); temperatures in K (`Tc_K`, `T_K`) or degC (`T_C`);
@@ -61,6 +63,9 @@ KINDS = {
     "control_surface": {"timeout": 60,
                         "doc": "plain flap / aileron / elevator: Glauert thin-airfoil effectiveness, hinge "
                                "moment derivatives, worst-case hinge moment and servo torque"},
+    "landing_gear": {"timeout": 60,
+                     "doc": "tricycle gear: tip-back, overturn, tail strike, nose load, gear drag "
+                            "(extended / retracted), takeoff and landing ground rolls"},
 }
 
 G0 = 9.80665                       # standard gravity, m/s^2
@@ -892,6 +897,156 @@ def _run_control_surface(inp) -> Dict[str, Any]:
     return result(vals, inp.get("limits"), head, notes=notes)
 
 
+# ================================================================== landing gear (ground roll)
+# Component drag coefficients, each on its own reference area (Hoerner, Fluid-Dynamic Drag, 1965):
+# strut = circular cylinder across the flow, subcritical Re (ch. 3) on d x l; wheel = small
+# unfaired wheel (ch. 13) on its frontal d x w; cavity = open well (ch. 5) on its opening area;
+# fairing = streamlined strut cover on d x l.
+_GEAR_CD = {"strut": 1.2, "wheel": 0.25, "cavity": 0.03, "fairing": 0.1}
+
+
+def _gear_cda(items) -> Tuple[float, List[Dict[str, Any]]]:
+    rows, total = [], 0.0
+    if items is not None and not isinstance(items, list):
+        raise ValueError("gear_extended / gear_retracted: a list of {kind, n, d_m, l_m | w_m | area_m2, cd?}")
+    for i, it in enumerate(items or []):
+        if not isinstance(it, dict):
+            raise ValueError("gear items: objects {kind, n, d_m, l_m | w_m | area_m2, cd?}")
+        k = str(it.get("kind", ""))
+        if k not in _GEAR_CD:
+            raise ValueError(f"gear item {i}: kind one of {sorted(_GEAR_CD)}")
+        n = _num(it, "n", 1, positive=True)
+        if k == "cavity":
+            area = _need(it, "area_m2")
+        elif k == "wheel":
+            area = _need(it, "d_m") * _need(it, "w_m")
+        else:
+            area = _need(it, "d_m") * _need(it, "l_m")
+        cd = _num(it, "cd", _GEAR_CD[k], positive=True)
+        cda = n * cd * area
+        total += cda
+        rows.append({"kind": k, "n": n, "area_m2": round(area, 8), "cd": cd, "CDA_m2": round(cda, 8)})
+    return total, rows
+
+
+def _roll(a_of_v, v0: float, v1: float) -> Tuple[float, float]:
+    """Distance and time of a ground run from speed v0 to v1 with dV/dt = a(V):
+    s = int V/a dV, t = int 1/a dV (adaptive quadrature; a keeps one sign on the run)."""
+    import numpy as np
+    from scipy import integrate
+    for v in np.linspace(min(v0, v1), max(v0, v1), 41):
+        a = a_of_v(v)
+        if (v1 > v0 and a <= 0) or (v1 < v0 and a >= 0):
+            raise ValueError(f"the ground run stalls at {v:.2f} m/s (net acceleration {a:.3f} m/s2): "
+                             f"not enough thrust (or a decelerating force too small) for that speed")
+    s = abs(integrate.quad(lambda v: v / a_of_v(v), v0, v1, limit=200, epsabs=1e-10, epsrel=1e-10)[0])
+    t = abs(integrate.quad(lambda v: 1.0 / a_of_v(v), v0, v1, limit=200, epsabs=1e-10, epsrel=1e-10)[0])
+    return s, t
+
+
+def _run_landing_gear(inp) -> Dict[str, Any]:
+    """Tricycle landing gear: ground geometry (tip-back, overturn, tail strike, nose load) from the
+    positions, gear drag build-up (extended and retracted), takeoff and landing ground rolls from
+    m dV/dt = T(V) - D(V) - mu (W - L(V)), integrated in V (level runway, no wind, rigid gear,
+    liftoff at the rotation speed). Positions in m, x aft, z up, any common origin."""
+    m = _need(inp, "mass_kg")
+    g = _num(inp, "gravity_m_s2", G0, positive=True)
+    rho = _num(inp, "rho_kg_m3", 1.225, positive=True)
+    S = _need(inp, "wing_area_m2")
+    cd0 = _num(inp, "CD0", 0.0) or 0.0
+    k_i = _num(inp, "k_induced", 0.0) or 0.0
+    cla = _num(inp, "CL_alpha_per_rad", 2 * math.pi, positive=True)
+    cl0 = _num(inp, "CL_0", 0.0) or 0.0
+    att_deg = _num(inp, "ground_attitude_deg", 0.0) or 0.0
+    clg = cl0 + cla * math.radians(att_deg)          # CL on the runway, all wheels down
+    W = m * g
+    clmax = _num(inp, "CL_max", None, positive=True)
+    vs = math.sqrt(2 * W / (rho * S * clmax)) if clmax else None
+    vr = _num(inp, "rotate_speed_m_s", None, positive=True) or (1.1 * vs if vs else None)
+    vtd = _num(inp, "touchdown_speed_m_s", None, positive=True) or (1.15 * vs if vs else None)
+    if vr is None:
+        raise ValueError("rotate_speed_m_s is required (or CL_max, to take 1.1 x the stall speed)")
+    T0 = _num(inp, "static_thrust_N", 0.0) or 0.0
+    ve = _num(inp, "exit_velocity_m_s", None, positive=True)     # T = T0 (1 - V/Ve), fixed rpm
+    mu = _num(inp, "mu_roll", 0.04)
+    mu_l = _num(inp, "mu_landing", mu)
+    t_idle = _num(inp, "idle_thrust_N", 0.0) or 0.0
+    fi = _num(inp, "interference_factor", 1.2, positive=True)
+    cda_dn, rows = _gear_cda(inp.get("gear_extended"))
+    cda_dn *= fi
+    cda_up, _ = _gear_cda(inp.get("gear_retracted"))
+    dcd_dn, dcd_up = cda_dn / S, cda_up / S
+
+    def thrust(v):
+        return T0 * (1 - v / ve) if ve else T0
+
+    def a_to(v):
+        q = 0.5 * rho * v * v
+        drag = q * S * (cd0 + dcd_dn + k_i * clg * clg)
+        return (thrust(v) - drag - mu * max(W - q * S * clg, 0.0)) / m
+
+    def a_ld(v):
+        q = 0.5 * rho * v * v
+        drag = q * S * (cd0 + dcd_dn + k_i * clg * clg)
+        return (t_idle - drag - mu_l * max(W - q * S * clg, 0.0)) / m
+
+    vals: Dict[str, Any] = {"gear_CDA_extended_m2": round(cda_dn, 8), "gear_delta_CD_extended": round(dcd_dn, 6),
+                            "gear_CDA_retracted_m2": round(cda_up, 8), "gear_delta_CD_retracted": round(dcd_up, 7),
+                            "CL_ground": round(clg, 5), "rotate_speed_m_s": round(vr, 4)}
+    if vs:
+        vals["stall_speed_m_s"] = round(vs, 4)
+    s_to, t_to = _roll(a_to, 1e-9, vr)
+    vals.update(takeoff_ground_roll_m=round(s_to, 6), takeoff_time_s=round(t_to, 6))
+    cl_lof = 2 * W / (rho * S * vr * vr)
+    alpha_lof = math.degrees((cl_lof - cl0) / cla)
+    vals.update(CL_liftoff=round(cl_lof, 5), alpha_liftoff_deg=round(alpha_lof, 4),
+                rotation_needed_deg=round(alpha_lof - att_deg, 4))
+    va = _num(inp, "approach_speed_m_s", None, positive=True)
+    if va:
+        vals["gear_drag_at_approach_N"] = round(0.5 * rho * va * va * cda_dn, 5)
+    v_stop = _num(inp, "stop_speed_m_s", 0.5, positive=True)
+    if vtd:
+        s_l, t_l = _roll(a_ld, vtd, v_stop)
+        vals.update(touchdown_speed_m_s=round(vtd, 4), landing_roll_m=round(s_l, 6), landing_time_s=round(t_l, 6))
+    geo = inp.get("geometry")
+    if geo:
+        if not isinstance(geo, dict) or "cg" not in geo or "ground_z" not in geo or "main_axle_x" not in geo:
+            raise ValueError("geometry: {cg: [x, z], ground_z, main_axle_x, nose_axle_x?, main_track_m?, "
+                             "tail_points?: [[x, z], ...]}")
+        xc, zc = (float(v) for v in geo["cg"])
+        zg = float(geo["ground_z"])
+        xm = float(geo["main_axle_x"])
+        h = zc - zg
+        if h <= 0:
+            raise ValueError("geometry: the CG must be above the ground (cg z > ground_z)")
+        vals["cg_height_m"] = round(h, 6)
+        vals["tip_back_deg"] = round(math.degrees(math.atan2(xm - xc, h)), 6)
+        if geo.get("nose_axle_x") is not None:
+            xn = float(geo["nose_axle_x"])
+            vals["nose_load_fraction"] = round((xm - xc) / (xm - xn), 6)
+            if geo.get("main_track_m"):
+                hy = float(geo["main_track_m"]) / 2
+                dist = hy * (xc - xn) / math.hypot(xm - xn, hy)
+                vals["overturn_deg"] = round(math.degrees(math.atan2(h, dist)), 6)
+        pts = [(float(x), float(z)) for x, z in geo.get("tail_points", []) if float(x) > xm]
+        if pts:
+            ang = min(math.degrees(math.atan2(z - zg, x - xm)) for x, z in pts)
+            vals["tail_strike_deg"] = round(ang, 6)
+            vals["tail_strike_margin_deg"] = round(ang - vals["rotation_needed_deg"], 4)
+    vals["items"] = rows
+    head = (f"landing gear: extended dCD {dcd_dn:.4f} (CDA {cda_dn * 1e4:.2f} cm2), retracted dCD {dcd_up:.5f}; "
+            f"takeoff roll {s_to:.1f} m in {t_to:.1f} s to {vr:.1f} m/s, liftoff alpha {alpha_lof:.1f} deg")
+    if "landing_roll_m" in vals:
+        head += f"; landing roll {vals['landing_roll_m']:.1f} m from {vtd:.1f} m/s (no brakes, mu {mu_l:g})"
+    if "tail_strike_deg" in vals:
+        head += (f"; tail strike {vals['tail_strike_deg']:.1f} deg (margin {vals['tail_strike_margin_deg']:.1f}), "
+                 f"tip-back {vals['tip_back_deg']:.1f} deg")
+    notes = ["rigid gear, level runway, no wind, liftoff at the rotation speed (no rotation or airborne "
+             "phase, no obstacle); drag build-up per component (Hoerner) x interference factor; rolling "
+             "friction ~0.03-0.05 on smooth asphalt, 0.08-0.15 on short grass for small wheels"]
+    return result(vals, inp.get("limits"), head, notes=notes)
+
+
 def run(kind: str, inp: Dict[str, Any], work: Path) -> Dict[str, Any]:
     inp = dict(inp)
     if kind == "airfoil":
@@ -910,6 +1065,8 @@ def run(kind: str, inp: Dict[str, Any], work: Path) -> Dict[str, Any]:
         return _run_fluid_props(inp)
     if kind == "control_surface":
         return _run_control_surface(inp)
+    if kind == "landing_gear":
+        return _run_landing_gear(inp)
     raise ValueError(f"unknown kind {kind!r} for the aero adapter: {sorted(KINDS)}")
 
 
@@ -931,6 +1088,14 @@ _RK = _vertical_rocket(**_ROCKET)
 # pe/pc = (1 + M^2/3)^-5/2 = 1/32, CF_vac = 1.40625 + 3/32 = 1.5; c* = sqrt(gamma R Tc)/(gamma (3/4)^2)
 _R_AR = R_U / 39.95
 _CSTAR_AR = math.sqrt(5 / 3 * _R_AR * 3000.0) / (5 / 3 * 0.5625)
+def _gr_closed() -> Dict[str, float]:
+    m, S, cd0, T, mu, v, rho = 1.5, 0.2, 0.05, 12.0, 0.04, 15.0, 1.225
+    A, B = T / m - mu * G0, rho * S * cd0 / (2 * m)
+    return {"to": math.log(A / (A - B * v * v)) / (2 * B),
+            "ld": math.log((mu * G0 + B * v * v) / (mu * G0 + B * 0.25)) / (2 * B)}
+
+
+_GR = _gr_closed()
 _ELLIPTIC_AR = 8.0
 REFERENCES = [
     {   # exact: A/A* = (1/M) [(2/(g+1)) (1 + (g-1)/2 M^2)]^((g+1)/(2(g-1))) = 1.6875 at M 2, g 1.4
@@ -1035,5 +1200,40 @@ REFERENCES = [
         "name": "full_chord_flap_leading_edge_moment", "kind": "control_surface",
         "inp": {"flap_chord_ratio": 1.0, "chord_m": 0.2, "flap_span_m": 0.3, "speed_m_s": 20.0},
         "expect": {"Ch_alpha_per_rad": [-math.pi / 2, 1e-6], "Ch_delta_per_rad": [-math.pi / 2, 1e-6]},
+    },
+    {   # constant thrust, no aerodynamic force: a = T/m - mu g, s = V^2 / (2 a), t = V / a (exact)
+        "name": "ground_roll_constant_force", "kind": "landing_gear",
+        "inp": {"mass_kg": 2.0, "wing_area_m2": 0.2, "static_thrust_N": 10.0, "mu_roll": 0.05,
+                "rotate_speed_m_s": 15.0, "gravity_m_s2": G0},
+        "expect": {"takeoff_ground_roll_m": [225 / (2 * (5 - 0.05 * G0)), 1e-6],
+                   "takeoff_time_s": [15 / (5 - 0.05 * G0), 1e-6]},
+    },
+    {   # constant thrust and quadratic drag, no lift: a = A - B V^2 -> s = ln(A / (A - B V^2)) / (2B)
+        # (Anderson, Aircraft Performance and Design, 1999, sec. 6.7); landing roll without thrust:
+        # a = -(mu g + B V^2) -> s = ln((mu g + B V0^2) / (mu g + B V1^2)) / (2B), V1 = 0.5 m/s
+        "name": "ground_roll_quadratic_drag", "kind": "landing_gear",
+        "inp": {"mass_kg": 1.5, "wing_area_m2": 0.2, "CD0": 0.05, "static_thrust_N": 12.0,
+                "mu_roll": 0.04, "rotate_speed_m_s": 15.0, "touchdown_speed_m_s": 15.0,
+                "gravity_m_s2": G0, "rho_kg_m3": 1.225},
+        "expect": {"takeoff_ground_roll_m": [_GR["to"], 1e-6], "landing_roll_m": [_GR["ld"], 1e-6]},
+    },
+    {   # ground geometry by statics and plane trigonometry (Currey, Aircraft Landing Gear Design,
+        # 1988, ch. 3): tip-back atan(0.075 / 0.1); nose load (xm - xcg)/(xm - xn) = 0.25; overturn
+        # atan(h / d), d = (t/2)(xcg - xn)/|NM| = 0.3 x 0.225 / hypot(0.3, 0.3); tail atan(0.05 / 0.5)
+        "name": "gear_ground_geometry", "kind": "landing_gear",
+        "inp": {"mass_kg": 1.0, "wing_area_m2": 0.2, "static_thrust_N": 5.0, "rotate_speed_m_s": 10.0,
+                "geometry": {"cg": [0.325, 0.0], "ground_z": -0.1, "main_axle_x": 0.4, "nose_axle_x": 0.1,
+                             "main_track_m": 0.6, "tail_points": [[0.9, -0.05]]}},
+        "expect": {"tip_back_deg": [math.degrees(math.atan(0.75)), 1e-6],
+                   "nose_load_fraction": [0.25, 1e-6],
+                   "overturn_deg": [math.degrees(math.atan(0.1 / (0.3 * 0.225 / math.hypot(0.3, 0.3)))), 1e-6],
+                   "tail_strike_deg": [math.degrees(math.atan(0.1)), 1e-6]},
+    },
+    {   # drag build-up arithmetic: 2 struts 3 x 80 mm (cd 1.2) + 2 wheels 35 x 10 mm (cd 0.25), x 1.2
+        "name": "gear_drag_buildup", "kind": "landing_gear",
+        "inp": {"mass_kg": 1.0, "wing_area_m2": 0.2, "static_thrust_N": 5.0, "rotate_speed_m_s": 10.0,
+                "gear_extended": [{"kind": "strut", "n": 2, "d_m": 0.003, "l_m": 0.08},
+                                  {"kind": "wheel", "n": 2, "d_m": 0.035, "w_m": 0.01}]},
+        "expect": {"gear_CDA_extended_m2": [1.2 * (2 * 1.2 * 0.003 * 0.08 + 2 * 0.25 * 0.035 * 0.01), 1e-5]},
     },
 ]
