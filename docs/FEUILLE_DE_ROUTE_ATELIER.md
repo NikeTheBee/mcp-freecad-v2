@@ -379,6 +379,40 @@ Ces besoins passent par WSL2 (scénario B) ou sont hors périmètre :
 - **Tolérances (`tolstack`, maison) :** chaînes de cotes au pire cas, en RSS et en Monte-Carlo, liées
   à `require`. Les tolérances restent portées par le plan 2D : le STEP AP242 ne transporte pas encore
   la cotation de façon fiable.
+- **À FAIRE, demandé par le propriétaire le 2026-11-29 : composants vérifiés contre le commerce.**
+  - *Constat sur le projet Stilet :* les enveloppes des pièces achetées, estimées au jugé, étaient
+    fausses sur 6 composants. Le train électrique réel fait 21 mm d'épaisseur et l'aile 17 mm ; le
+    servo de 6 mm et le moteur 2848 à axe de 4 mm n'existent pas ; le BEC 8 A 2-6S n'existe pas, et
+    l'ESC et le moteur ont un courant maximal plus bas.
+  - *Règle :* chaque composant acheté porte des dimensions de catalogue (`std_part` ou un nouveau
+    `catalog`) relevées sur au moins une fiche en ligne, avec l'URL et la date ; l'enveloppe CAO en
+    découle, jamais l'inverse.
+  - *Vérification automatique :*
+    - jeu minimal avec chaque voisin (0 = en appui, < 0,6 mm = serré) ;
+    - interférences ;
+    - masse et courant maximal du catalogue réinjectés dans les études (centrage, moteur, budget
+      électrique).
+  - *Sortie :* une colonne « vérifié en ligne » dans la liste d'achats.
+- **À FAIRE, demandé par le propriétaire le 2026-11-29 : inspecteur 3D Three.js du projet**
+  (outil `viewer` de `freecad-layers`, page autonome).
+  - *Prototype fait à la main sur le Stilet :* `projects/Stilet/viewer/index.html`, tessellation
+    FreeCAD + `distToShape` + Three.js 0.160.
+  - *Fonctions :*
+    - vue éclatée réglable (« ultra fragmentée ») ;
+    - modes plein, rayons X (tout transparent, arêtes visibles) et fantôme (la pièce choisie pleine,
+      le reste en fantôme) ;
+    - coupe selon un axe ;
+    - noms des éléments (aucun / achats / tous) ;
+    - train sorti / rentré ;
+    - fiche par pièce : encombrement, masse, jeu mini et voisin, fiche catalogue.
+  - *À outiller :*
+    - génération en un appel depuis le document ouvert (maillages, groupes, matières, masses de
+      `bill_of_materials`, jeux) ;
+    - états cinématiques (`kinematics`) au lieu de doubles objets ;
+    - mesure point à point ;
+    - lien depuis la notice `builddoc`.
+  - *Garde-fous :* une page sans réseau sauf le CDN de Three.js ; aucune donnée personnelle ; taille
+    sous 16 Mo (décimation automatique au-delà).
 
 ### 7.2 Fabrication
 
