@@ -78,6 +78,7 @@ Usual criteria (Currey, Raymer): tip-back >= 15 deg and larger than the tail-str
 <= 63 deg; nose wheel 8-15 % of the weight (5 % minimum for steering); liftoff incidence at least 2 deg
 below the tail strike. The roll is rigid gear, level runway, no wind, liftoff at the rotation speed:
 add a margin for grass, slope and tail wind. Without brakes the landing roll is long (rolling friction
-and drag only): say so. The ArduPilot SITL plane is NOT a ground-roll reference: on the ground it
+and drag only): say so. Brakes: `mu_landing` = braked share of the weight x braking mu (small
+rubber wheels: keep it <= 0.3 on asphalt, ~0.2 on grass, to stay below wheel lock) + the rest x mu_roll. The ArduPilot SITL plane is NOT a ground-roll reference: on the ground it
 applies a linear 0.3 V friction (SIM_Plane.cpp), so its runway distance is an artefact.
 

@@ -969,7 +969,7 @@ def _run_landing_gear(inp) -> Dict[str, Any]:
     T0 = _num(inp, "static_thrust_N", 0.0) or 0.0
     ve = _num(inp, "exit_velocity_m_s", None, positive=True)     # T = T0 (1 - V/Ve), fixed rpm
     mu = _num(inp, "mu_roll", 0.04)
-    mu_l = _num(inp, "mu_landing", mu)
+    mu_l = _num(inp, "mu_landing", mu)              # > mu_roll = braked (all wheels: weight the braked share)
     t_idle = _num(inp, "idle_thrust_N", 0.0) or 0.0
     fi = _num(inp, "interference_factor", 1.2, positive=True)
     cda_dn, rows = _gear_cda(inp.get("gear_extended"))
@@ -1037,7 +1037,8 @@ def _run_landing_gear(inp) -> Dict[str, Any]:
     head = (f"landing gear: extended dCD {dcd_dn:.4f} (CDA {cda_dn * 1e4:.2f} cm2), retracted dCD {dcd_up:.5f}; "
             f"takeoff roll {s_to:.1f} m in {t_to:.1f} s to {vr:.1f} m/s, liftoff alpha {alpha_lof:.1f} deg")
     if "landing_roll_m" in vals:
-        head += f"; landing roll {vals['landing_roll_m']:.1f} m from {vtd:.1f} m/s (no brakes, mu {mu_l:g})"
+        brk = "no brakes" if mu_l <= mu else "braked"
+        head += f"; landing roll {vals['landing_roll_m']:.1f} m from {vtd:.1f} m/s ({brk}, mu {mu_l:g})"
     if "tail_strike_deg" in vals:
         head += (f"; tail strike {vals['tail_strike_deg']:.1f} deg (margin {vals['tail_strike_margin_deg']:.1f}), "
                  f"tip-back {vals['tip_back_deg']:.1f} deg")
