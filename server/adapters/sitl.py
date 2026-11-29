@@ -357,6 +357,8 @@ class Session:
         self.mah = math.nan
         self.energy_hj = math.nan
         self.voltage = math.nan
+        self.current = math.nan            # A, BATTERY_STATUS
+        self.servo = [math.nan] * 8        # us, SERVO_OUTPUT_RAW 1..8
         self.texts: List[Tuple[float, int, str]] = []
         self.samples: List[Dict[str, float]] = []
         self.recording = False
@@ -422,7 +424,9 @@ class Session:
                                      "roll": self.roll, "pitch": self.pitch, "yaw": self.yaw,
                                      "thr": self.throttle, "n": self.north, "e": self.east,
                                      "v": self.voltage, "as": self.airspeed, "vz": self.vz,
-                                     "seq": self.mission_seq})
+                                     "seq": self.mission_seq, "gs": self.groundspeed,
+                                     "cur": self.current,
+                                     **{f"s{i + 1}": self.servo[i] for i in range(8)}})
         elif t == "LOCAL_POSITION_NED":
             self.north, self.east = msg.x, msg.y
         elif t == "ATTITUDE":
@@ -436,7 +440,11 @@ class Session:
             self.mission_ack = int(msg.type)
         elif t == "MISSION_CURRENT":
             self.mission_seq = int(msg.seq)
+        elif t == "SERVO_OUTPUT_RAW":
+            self.servo = [float(getattr(msg, f"servo{i + 1}_raw", math.nan)) for i in range(8)]
         elif t == "BATTERY_STATUS":
+            if msg.current_battery >= 0:
+                self.current = msg.current_battery / 100.0
             if msg.current_consumed >= 0:
                 self.mah = float(msg.current_consumed)
             if msg.energy_consumed >= 0:
@@ -745,7 +753,8 @@ def _run_copter(inp: Dict[str, Any], work: Path) -> Dict[str, Any]:
 
 
 def _save_samples(work: Path, samples: List[Dict[str, float]], files: List[str]) -> None:
-    keys = ["t", "alt", "n", "e", "roll", "pitch", "yaw", "thr", "v", "as", "vz", "seq"]
+    keys = ["t", "alt", "n", "e", "roll", "pitch", "yaw", "thr", "v", "as", "vz", "seq", "gs", "cur",
+            "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"]
     lines = [",".join(keys)] + [",".join(f"{float(x.get(k, math.nan)):.4f}" for k in keys)
                                 for x in samples]
     (work / "telemetry.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
