@@ -96,7 +96,8 @@ import FreeCAD
 import freecad_layers as _fl
 _fl._mcpfc_stamp = _stamp
 from freecad_layers import (state, verify, checkpoint, recovery, spec, analysis, bom, drawing, gate,
-                            fem, render, projects, recipes, export, stdparts, builddoc, dfm)
+                            fem, render, projects, recipes, export, stdparts, builddoc, dfm,
+                            viewer)
 """
 # FreeCAD's working folder follows the selected project: a relative file name
 # (an STL export, a saved copy) lands in the project the user is working on
@@ -357,13 +358,17 @@ _out = fem.summary(_r)
 
 @mcp.tool()
 def render_views(targets: list[str], views: list[str] | None = None,
-                 path: str | None = None) -> list:
-    """Shaded front/top/right/iso views of one or more parts as ONE image (works headless).
-
-    Use on request, or at a milestone of a complex part/assembly - not after every step.
-    The picture is not a measurement: check/analyze remain the source of truth.
-    views: any of front, top, right, iso. path: optional .png (default <project>/renders/).
-    """
+                 path: str | None = None, page: bool = False, masses_csv: str = "") -> list:
+    """Shaded views of parts as ONE png (on request or at a milestone; not a measurement).
+    page=True: HTML 3D inspector of targets ([] = all): exploded, X-ray, ghost, cut, names,
+    size/mass/min clearance per part; masses_csv: label;mass_g."""
+    if page:
+        try:
+            return [_text(_run("""
+_out = viewer.summary(viewer.build(_a['targets'] or None, _a['path'] or None, _a['masses'] or None))
+""", _timeout=_ANALYSIS_TIMEOUT, targets=targets, path=path, masses=masses_csv))]
+        except FreeCADError as e:
+            return [f"ERROR {e}"]
     try:
         r = _run("""
 _out = render.views(_a['targets'], _a['path'], which=_a['views'])

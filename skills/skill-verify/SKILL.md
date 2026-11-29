@@ -16,6 +16,7 @@
 | `export(target, format, path)` | STL/3MF/STEP/BREP/IGES, only when `check` is OK; the file is read back and compared with the solid (volume, size, position, closed mesh) |
 | `fem_static(target, fixed, loads, material)` | CalculiX stress analysis: displacement, von Mises, safety factor (see `skill-fem`) |
 | `render_views(targets, views)` | shaded front/top/right/iso picture, headless - on request or at a milestone only; not a measurement |
+| `render_views(targets, page=True, masses_csv?)` | one HTML page with the whole assembly in Three.js: exploded view, X-ray, ghost, section, part names, references toggle, and per part its size, mass, catalogue note (`Catalogue` property) and min clearance to the nearest neighbour (0 = in contact, < 0.6 mm flagged). For the user to SEE fits; `check_assembly` stays the proof |
 | `record_step(feature, ftype, params, decision)` | memory + autosave after a validated step (refused if the part is broken) |
 | `checkpoint(save/restore/list)`, `recover(list/open)` | rollback; reopen after a crash |
 | `bill_of_materials`, `drawing_sheet`, `pd_hole` | see `skill-bom`, `skill-techdraw`, `skill-partdesign` |

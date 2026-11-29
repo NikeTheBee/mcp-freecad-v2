@@ -393,8 +393,9 @@ Ces besoins passent par WSL2 (scénario B) ou sont hors périmètre :
     - masse et courant maximal du catalogue réinjectés dans les études (centrage, moteur, budget
       électrique).
   - *Sortie :* une colonne « vérifié en ligne » dans la liste d'achats.
-- **À FAIRE, demandé par le propriétaire le 2026-11-29 : inspecteur 3D Three.js du projet**
-  (outil `viewer` de `freecad-layers`, page autonome).
+- **FAIT le 2026-11-29 (première version), demandé par le propriétaire : inspecteur 3D Three.js du projet**
+  (`render_views(page=True)` de `freecad-layers`, module `freecad_layers/viewer.py`, test `tests/viewer_test.py`).
+  La propriété `Catalogue` d'un objet porte la cote vérifiée en ligne, et la fiche de la pièce l'affiche.
   - *Prototype fait à la main sur le Stilet :* `projects/Stilet/viewer/index.html`, tessellation
     FreeCAD + `distToShape` + Three.js 0.160.
   - *Fonctions :*
@@ -405,9 +406,7 @@ Ces besoins passent par WSL2 (scénario B) ou sont hors périmètre :
     - noms des éléments (aucun / achats / tous) ;
     - train sorti / rentré ;
     - fiche par pièce : encombrement, masse, jeu mini et voisin, fiche catalogue.
-  - *À outiller :*
-    - génération en un appel depuis le document ouvert (maillages, groupes, matières, masses de
-      `bill_of_materials`, jeux) ;
+  - *Reste à outiller :*
     - états cinématiques (`kinematics`) au lieu de doubles objets ;
     - mesure point à point ;
     - lien depuis la notice `builddoc`.

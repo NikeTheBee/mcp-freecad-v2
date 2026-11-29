@@ -95,6 +95,7 @@ CORE_TESTS = [
     ("spec_test.py", "SPEC_OK"),
     ("techdraw_test.py", "TECHDRAW_OK"),
     ("render_test.py", "RENDER_OK"),
+    ("viewer_test.py", "VIEWER_OK"),
     ("kinematics_test.py", "KINEMATICS_OK"),
     ("bom_test.py", "BOM_OK"),
     ("print3d_test.py", "PRINT3D_OK"),
