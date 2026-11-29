@@ -12,7 +12,7 @@ vias, impedance, ERC, harness), `mecha` (sensors, Kalman, DC motor) `ai` (networ
 adapters (space, gazebo, sitl, cfd, foam...) stay out of the suite on purpose: the installer runs
 their reference cases, and `tools_status()` reruns any that went stale.
 
-Goes through `server.atelier.runner.validate`, so the subprocess launch, the environment, the
+Goes through `atelier.runner.validate` (server/atelier), so the subprocess launch, the environment, the
 network guard and the validation store are all exercised.
 
 Needs the workshop installed (MCPFC_HOME or ~/.freecad-mcp/atelier_home), otherwise prints
@@ -23,7 +23,9 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO))
+# `server/` is not a package: import `atelier` from it, like every other test. A top-level
+# `server` name could resolve to an unrelated server.py in site-packages.
+sys.path.insert(0, str(REPO / "server"))
 
 # (adapter, environment); an adapter whose environment or tool is missing is skipped, not failed
 ADAPTERS = (("aeroelastic", "sim"), ("pogo", "sim"), ("draw", "sim"), ("structure", "sim"),
@@ -41,15 +43,35 @@ def _home() -> str | None:
         return None
 
 
+def _no_top_level_server_imports() -> list:
+    """`server/` has no __init__.py: `import server...` resolves to whatever `server` comes first on
+    sys.path (an unrelated site-packages/server.py did, on one machine). Our code imports from inside
+    it (`atelier`, `freecad_layers`...). The vendored base (server/freecad-mcp) has its own layout."""
+    import re
+    pat = re.compile(r"^\s*(from\s+server(\.|\s)|import\s+server(\.|\s|$))", re.M)
+    bad = []
+    for d in ("server", "tests", "install"):
+        for f in (REPO / d).rglob("*.py"):
+            if "freecad-mcp" in f.parts:
+                continue
+            if pat.search(f.read_text(encoding="utf-8", errors="replace")):
+                bad.append(str(f.relative_to(REPO)))
+    return bad
+
+
 def main() -> int:
+    bad = _no_top_level_server_imports()
+    if bad:
+        print("REFCASES_FAIL top-level `server` imports (use the package inside server/):", bad)
+        return 1
     home = _home()
     if not home or not Path(home).is_dir():
         print("REFCASES_SIM_SKIP workshop not installed (no MCPFC_HOME): "
               "run install\\install.ps1 -Packs socle")
         return 0
     os.environ.setdefault("MCPFC_HOME", home)
-    from server.atelier import env_python
-    from server.atelier.runner import validate
+    from atelier import env_python
+    from atelier.runner import validate
 
     todo = [(a, e) for a, e in ADAPTERS if env_python(e) is not None]
     if not todo:
