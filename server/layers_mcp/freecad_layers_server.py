@@ -440,19 +440,19 @@ else:
 @mcp.tool()
 @_safe
 def bill_of_materials(csv_path: str = "", overwrite: bool = False, instructions: str = "",
-                      steps: list | None = None) -> str:
-    """Parts list of the active document (made / bought; links and arrays counted), optional CSV.
-    instructions: an .html path ("auto" = builddoc/) for the assembly sheet, one picture per step;
-    steps [{parts, note, torque_Nm}] (default: each made part, then each standard part)."""
+                      steps: list | None = None, lang: str = "en") -> str:
+    """Parts list of the active document (made/bought), optional CSV.
+    instructions: .html assembly sheet ("auto" = builddoc/), a picture per step;
+    steps [{parts, note, torque_Nm, title}] (default: made, then std parts); lang en|fr."""
     return _run("""
 _s = bom.bom_for(FreeCAD.ActiveDocument, _a['csv'] or None, overwrite=_a['ow'])
 _out = {"verdict": bom.verdict(_s),
         "rows": [{k: r[k] for k in ('item', 'designation', 'qty', 'bbox_mm', 'source')} for r in _s['rows']]}
 if _a['ins']:
     _b = builddoc.build(FreeCAD.ActiveDocument, _a['steps'], None if _a['ins'] == 'auto' else _a['ins'],
-                        overwrite=_a['ow'] or _a['ins'] == 'auto')
+                        overwrite=_a['ow'] or _a['ins'] == 'auto', lang=_a['lang'])
     _out["instructions"] = f"{_b['steps']} steps -> {_b['path']}"
-""", _timeout=_ANALYSIS_TIMEOUT, csv=csv_path, ow=overwrite, ins=instructions, steps=steps)
+""", _timeout=_ANALYSIS_TIMEOUT, csv=csv_path, ow=overwrite, ins=instructions, steps=steps, lang=lang)
 
 
 @mcp.tool()
