@@ -63,6 +63,7 @@ hardware.
 | Ground roll with quadratic drag (takeoff and landing): s = ln(A/(A - BV^2))/2B | Anderson, Aircraft Performance and Design 6.7 | 1e-6 |
 | Tricycle geometry: tip-back, nose load, overturn, tail strike | Currey, Aircraft Landing Gear Design ch. 3 | 1e-6 |
 | Gear drag build-up arithmetic | Hoerner coefficients | 1e-5 |
+| Rotation speed without thrust: V = sqrt(2 W d / (rho S_t a tau delta l)) | moment balance (Raymer 11.2) | 1e-6 |
 
 ### Control surfaces and servos
 `control_surface` sizes a servo: worst case = top speed, full deflection and the largest local angle
@@ -79,6 +80,6 @@ Usual criteria (Currey, Raymer): tip-back >= 15 deg and larger than the tail-str
 below the tail strike. The roll is rigid gear, level runway, no wind, liftoff at the rotation speed:
 add a margin for grass, slope and tail wind. Without brakes the landing roll is long (rolling friction
 and drag only): say so. Brakes: `mu_landing` = braked share of the weight x braking mu (small
-rubber wheels: keep it <= 0.3 on asphalt, ~0.2 on grass, to stay below wheel lock) + the rest x mu_roll. The ArduPilot SITL plane is NOT a ground-roll reference: on the ground it
+rubber wheels: keep it <= 0.3 on asphalt, ~0.2 on grass, to stay below wheel lock) + the rest x mu_roll. Rotation: `geometry.rotation` {tail_area_m2, tail_CL_alpha_per_rad (VLM of the tail), elevator_tau, elevator_max_deg, tail_efficiency (0.9), tail_x, thrust_z} gives `rotation_speed_min_m_s`, the speed from which full up-elevator lifts the nose against the weight ahead of the mains and a HIGH thrust line (it pitches the nose down): keep `rotation_margin_m_s` >= 2 (reference: closed form without thrust). The ArduPilot SITL plane is NOT a ground-roll reference: on the ground it
 applies a linear 0.3 V friction (SIM_Plane.cpp), so its runway distance is an artefact.
 

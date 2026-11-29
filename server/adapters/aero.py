@@ -1028,6 +1028,35 @@ def _run_landing_gear(inp) -> Dict[str, Any]:
                 hy = float(geo["main_track_m"]) / 2
                 dist = hy * (xc - xn) / math.hypot(xm - xn, hy)
                 vals["overturn_deg"] = round(math.degrees(math.atan2(h, dist)), 6)
+        rot = geo.get("rotation") or inp.get("rotation")
+        if rot:
+            # moments about the main-wheel contact (x aft, z up): weight ahead of the mains and the
+            # thrust line above the ground pitch the nose DOWN; full up-elevator tail download
+            # pitches it UP. Wing lift and pitching moment at the ground attitude are left out.
+            st = float(rot["tail_area_m2"]); at = float(rot["tail_CL_alpha_per_rad"])
+            tau = float(rot["elevator_tau"]); dmax = math.radians(float(rot.get("elevator_max_deg", 15.0)))
+            eta = float(rot.get("tail_efficiency", 0.9)); xt = float(rot["tail_x"]); zt_ = float(rot["thrust_z"])
+            arm_t = xt - xm
+            if arm_t <= 0:
+                raise ValueError("rotation: tail_x must be aft of main_axle_x")
+
+            def excess(v):
+                down = W * (xm - xc) + thrust(v) * (zt_ - zg)
+                up = 0.5 * rho * v * v * eta * st * at * tau * dmax * arm_t
+                return up - down
+            lo_v, hi_v = 0.1, 150.0
+            if excess(hi_v) <= 0:
+                raise ValueError("rotation: the elevator cannot lift the nose below 150 m/s")
+            if excess(lo_v) > 0:
+                v_rot = 0.0
+            else:
+                for _ in range(80):
+                    mid = 0.5 * (lo_v + hi_v)
+                    lo_v, hi_v = (mid, hi_v) if excess(mid) <= 0 else (lo_v, mid)
+                v_rot = hi_v
+            vals["rotation_speed_min_m_s"] = round(v_rot, 6)
+            vals["rotation_margin_m_s"] = round(vr - v_rot, 4)
+            vals["nose_down_moment_static_Nm"] = round(W * (xm - xc) + T0 * (zt_ - zg), 5)
         pts = [(float(x), float(z)) for x, z in geo.get("tail_points", []) if float(x) > xm]
         if pts:
             ang = min(math.degrees(math.atan2(z - zg, x - xm)) for x, z in pts)
@@ -1039,6 +1068,9 @@ def _run_landing_gear(inp) -> Dict[str, Any]:
     if "landing_roll_m" in vals:
         brk = "no brakes" if mu_l <= mu else "braked"
         head += f"; landing roll {vals['landing_roll_m']:.1f} m from {vtd:.1f} m/s ({brk}, mu {mu_l:g})"
+    if "rotation_speed_min_m_s" in vals:
+        head += (f"; full up-elevator lifts the nose from {vals['rotation_speed_min_m_s']:.1f} m/s "
+                 f"(rotation speed {vr:.1f}: margin {vals['rotation_margin_m_s']:+.1f} m/s)")
     if "tail_strike_deg" in vals:
         head += (f"; tail strike {vals['tail_strike_deg']:.1f} deg (margin {vals['tail_strike_margin_deg']:.1f}), "
                  f"tip-back {vals['tip_back_deg']:.1f} deg")
@@ -1236,5 +1268,14 @@ REFERENCES = [
                 "gear_extended": [{"kind": "strut", "n": 2, "d_m": 0.003, "l_m": 0.08},
                                   {"kind": "wheel", "n": 2, "d_m": 0.035, "w_m": 0.01}]},
         "expect": {"gear_CDA_extended_m2": [1.2 * (2 * 1.2 * 0.003 * 0.08 + 2 * 0.25 * 0.035 * 0.01), 1e-5]},
+    },
+    {   # rotation, no thrust: W d = 1/2 rho V^2 eta S_t a tau delta l  ->  V = sqrt(2 W d / (rho eta S_t a tau delta l))
+        # (moment balance about the main wheels, Raymer, Aircraft Design, sec. 11.2 / 17.8)
+        "name": "rotation_speed_closed_form", "kind": "landing_gear",
+        "inp": {"mass_kg": 1.0, "wing_area_m2": 0.2, "static_thrust_N": 5.0, "rotate_speed_m_s": 15.0, "gravity_m_s2": G0,
+                "geometry": {"cg": [0.37, 0.0], "ground_z": -0.1, "main_axle_x": 0.4,
+                             "rotation": {"tail_area_m2": 0.03, "tail_CL_alpha_per_rad": 3.5, "elevator_tau": 0.6,
+                                          "elevator_max_deg": 15.0, "tail_efficiency": 1.0, "tail_x": 0.8, "thrust_z": -0.1}}},
+        "expect": {"rotation_speed_min_m_s": [math.sqrt(2 * G0 * 0.03 / (1.225 * 0.03 * 3.5 * 0.6 * math.radians(15) * 0.4)), 1e-6]},
     },
 ]
