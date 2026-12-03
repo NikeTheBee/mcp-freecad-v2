@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import ADAPTERS, REPO, config, env_python, home
+from . import estimate as _estimate
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,40}")
 _STUDY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
@@ -311,7 +312,15 @@ def run(kind: str, params: Dict[str, Any], project_dir: Path, study: str = "defa
     if meta["geometry"] and geometry is None:
         raise ValueError(f"{kind} needs a geometry: pass target=<FreeCAD object>")
     from .compute import resolve
+    params = dict(params)
+    only_estimate = bool(params.pop("estimate_only", False))
     run_env, device, dev_note = resolve(meta["env"], params.get("device"))
+    try:
+        est = _estimate.estimate(home(), kind, params, device)
+    except Exception as e:  # noqa: BLE001 - an estimate never stops a simulation
+        est = {"seconds": None, "basis": f"estimate failed: {e}"}
+    if only_estimate:            # nothing launched, nothing validated: the duration it would take, from the history
+        return {"verdict": "UNKNOWN", "estimate": est, "summary": f"{kind} on {device}: {_estimate.fmt(est)}"}
     ok, why = ensure_validated(meta["adapter"], run_env)
     if not ok:
         return {"verdict": "UNKNOWN", "summary": why}
@@ -341,10 +350,16 @@ def run(kind: str, params: Dict[str, Any], project_dir: Path, study: str = "defa
     (work / "input.json").write_text(json.dumps(inp, indent=1, default=str), encoding="utf-8")
     limit = float(timeout or meta["timeout"])
 
+    t0 = time.time()
+
     def finish(proc) -> Dict[str, Any]:
         res = _read_output(out, _watch(proc, limit), work)
+        wall = time.time() - t0
         res.update(inputs_hash=ih, kind=kind, tool_env=run_env, device=device, work=str(work),
-                   reference=validation(meta["adapter"], run_env).get("summary", ""))
+                   reference=validation(meta["adapter"], run_env).get("summary", ""), wall_s=round(wall, 1))
+        if est.get("seconds"):
+            res["estimated_s"] = est["seconds"]
+        _estimate.record(home(), kind, device, params, wall, res, est)
         if dev_note:
             res["summary"] = f"{res.get('summary', '')}; {dev_note}"
         res["files"] = [str(Path(f)) if Path(f).is_absolute() else str(work / f)
@@ -361,7 +376,7 @@ def run(kind: str, params: Dict[str, Any], project_dir: Path, study: str = "defa
     proc = _launch(run_env, [meta["adapter"], str(work / "input.json"), str(out)], work, device)
     jid = uuid.uuid4().hex[:8]
     rec = {"id": jid, "kind": kind, "study": study, "work": str(work), "pid": proc.pid,
-           "started": time.time(), "timeout": limit, "state": "running"}
+           "started": time.time(), "timeout": limit, "state": "running", "estimate_s": est.get("seconds")}
     (jobs_dir(project_dir) / f"{jid}.json").write_text(json.dumps(rec), encoding="utf-8")
     box: Dict[str, Any] = {}
 
@@ -378,8 +393,8 @@ def run(kind: str, params: Dict[str, Any], project_dir: Path, study: str = "defa
     th.join(0 if background else (limit if background is False else FOREGROUND_MAX_S))
     if "res" in box:
         return box["res"]
-    return {"job": jid, "verdict": "RUNNING",
-            "summary": f"{kind} still running as job {jid} (limit {limit:.0f} s): job('{jid}')"}
+    return {"job": jid, "verdict": "RUNNING", "estimate": est,
+            "summary": f"{kind} still running as job {jid} (limit {limit:.0f} s): job('{jid}'); {_estimate.fmt(est)}"}
 
 
 def job(project_dir: Path, jid: str, action: str = "status") -> Dict[str, Any]:
@@ -408,8 +423,13 @@ def job(project_dir: Path, jid: str, action: str = "status") -> Dict[str, Any]:
             if not alive:
                 rec["state"] = "done" if (work / "output.json").is_file() else "lost"
         if alive:
-            return {"job": jid, "state": "running",
-                    "elapsed_s": round(time.time() - rec["started"]), "limit_s": rec["timeout"]}
+            el = time.time() - rec["started"]
+            st = {"job": jid, "state": "running", "elapsed_s": round(el), "limit_s": rec["timeout"]}
+            if rec.get("estimate_s"):
+                left = max(0.0, rec["estimate_s"] - el)
+                st.update(estimate_s=rec["estimate_s"], remaining_s=round(left),
+                          ends=time.strftime("%H:%M", time.localtime(time.time() + left)))
+            return st
     for name in ("output.json", "last_failure.json"):
         if (work / name).is_file():
             res = json.loads((work / name).read_text(encoding="utf-8"))

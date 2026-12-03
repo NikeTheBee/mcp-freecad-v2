@@ -937,7 +937,26 @@ par le propriétaire, traité de bout en bout : modèle, simulations, vérificat
   refusé.
 
 
-### Estimateur de durée des calculs et des opérations (à faire, demandé le 2026-12-03)
+### Estimateur de durée des calculs et des opérations (demandé le 2026-12-03, première version faite le même jour)
+**Fait (`server/atelier/estimate.py`, test `estimate_test.py`) :**
+- chaque calcul ajoute une ligne à `<home>/timings.jsonl` : durée réelle, mailles, pas, et
+  l'estimation faite avant de lancer ;
+- `simulate(..., params={"estimate_only": true})` donne la durée sans rien lancer : fourchette,
+  heure de fin, base de l'estimation ;
+- `job(id)` donne le temps restant et l'heure de fin ;
+- le résultat donne la durée réelle à côté de l'estimation.
+
+Modèle de taille pour `cfd_lbm_parts` (mailles × pas, même calcul que l'adaptateur) : une
+correction apprise rattrape le moyeu du ventilateur, qui accélère le réseau. Sur les 19 calculs
+Stilet de plus d'une minute, en validation croisée (chacun estimé à partir des autres), l'erreur
+reste sous 3 %. Les autres kinds prennent la médiane des calculs de même maillage et de même
+domaine.
+
+**Reste à faire :**
+- modèles de taille pour SU2, OpenFOAM, CalculiX et les opérations FreeCAD ;
+- avancement en pas (aujourd'hui seulement le temps écoulé contre l'estimation).
+
+**Cahier des charges d'origine :**
 **Pourquoi :** aujourd'hui l'utilisateur attend sans savoir combien de temps. Les durées annoncées
 sont des estimations à la main : « environ 12 h » pour la série de l'avion complet du Stilet, alors
 que chaque calcul mesuré prend 12 à 13 min. Il faut un chiffre fiable avant de lancer, puis une

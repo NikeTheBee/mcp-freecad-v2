@@ -715,7 +715,9 @@ def _brief(res: dict) -> str:
         lines.append("values: " + ", ".join(f"{k}={v:.5g}" for k, v in list(vals.items())[:14]))
     if res.get("files"):
         lines.append("files: " + ", ".join(res["files"][:5]))
-    tail = [x for x in (("cached" if res.get("cached") else ""),
+    took = (f"took {res['wall_s']:.0f} s" + (f" (estimated {res['estimated_s']:.0f} s)" if res.get("estimated_s") else "")
+            if res.get("wall_s") and not res.get("cached") else "")
+    tail = [x for x in (("cached" if res.get("cached") else ""), took,
                         (f"reference: {res['reference']}" if res.get("reference") else "")) if x]
     if tail:
         lines.append(" | ".join(tail))
@@ -727,9 +729,9 @@ def _brief(res: dict) -> str:
 def simulate(kind: str, target: str = "", params: dict | None = None, study: str = "default",
              label: str = "", background: bool | None = None) -> str:
     """Validated simulation outside FreeCAD: verdict OK/FAIL/UNKNOWN + key numbers.
-    kind: see tools_status(); params per kind in the pack's skill. target: the FreeCAD solid
-    (checked, exported) for geometry kinds. params.limits {value: {min|max}} = criteria (else the
-    study's; none -> UNKNOWN). >110 s -> job id. Same inputs -> cached."""
+    kind: see tools_status(); params per kind in its skill. target: the FreeCAD solid for geometry
+    kinds. params.limits {value: {min|max}} = criteria (else the study's; none -> UNKNOWN).
+    >110 s -> job id. Same inputs -> cached. estimate_only: time only."""
     params = dict(params or {})
     pdir = _fl.project_dir()
     params, calibrated = _study.apply_calibration(pdir, study, params)
@@ -742,7 +744,7 @@ def simulate(kind: str, target: str = "", params: dict | None = None, study: str
         res = _runner.run(kind, params, pdir, study=study, geometry=geometry, background=background)
     except (ValueError, RuntimeError) as e:
         raise FreeCADError(str(e)) from None
-    if res.get("verdict") in ("OK", "FAIL", "UNKNOWN") and not res.get("job"):
+    if res.get("verdict") in ("OK", "FAIL", "UNKNOWN") and not res.get("job") and not params.get("estimate_only"):
         _study.record_result(pdir, study, kind, res, label, params)
     if calibrated:
         res["summary"] = f"[calibrated {', '.join(calibrated)}] " + res.get("summary", "")

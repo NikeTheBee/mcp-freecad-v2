@@ -75,6 +75,11 @@ One short report per milestone, not per tool call:
 
 Pictures (`render_views`) only at the design milestone or on request.
 
+Durations: before a long run or a series, `simulate(kind, params={..., "estimate_only": true})` gives the
+time this machine took for similar runs (interval and end clock time; "unknown" when nothing comparable
+was measured). Announce that number, never a guess; for a series, add the runs up. `job(id)` gives the
+remaining time while it runs; the result says how long it took against the estimate.
+
 ## Hard limits (they are requirements, not advice)
 - No command to a real vehicle, robot, printer or machine. No flashing a real board. No purchase.
 - No machine G-code written by the AI. Reading the human's G-code to check it is fine.

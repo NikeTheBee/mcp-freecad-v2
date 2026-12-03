@@ -56,6 +56,8 @@ PURE_TESTS = [
     # hardware scan only with consent; downloads and the CPU/GPU profile follow it
     ("hw_scan_test.py", "HWSCAN_TEST_OK"),
     ("compute_test.py", "COMPUTE_OK"),
+    # duration estimates learned from the measured runs; estimate_only launches nothing
+    ("estimate_test.py", "ESTIMATE_OK"),
     # nothing downloaded twice: copies already on any drive found first
     ("dedupe_test.py", "DEDUPE_TEST_OK"),
     ("state_test.py", "STATE_OK"),
