@@ -875,6 +875,8 @@ def _skill_text(name: str) -> str:
 
 
 @mcp.tool()
+@_safe            # an unknown name comes back as "ERROR unknown skill ...; one of: ...": mcp 2.x hides the
+                  # text of any exception that is not its own ToolError ("Error executing tool skill")
 def skill(name: str = "") -> str:
     """Domain know-how: no name = index; a name = its rules, params, limits. Read before a domain."""
     return _skill_text(name) if name else _skill_index()

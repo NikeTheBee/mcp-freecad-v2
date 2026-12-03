@@ -23,6 +23,11 @@ def _t(r) -> str:
     return "\n".join(getattr(c, "text", "") or "" for c in getattr(r, "content", []) or [])
 
 
+def _g(obj, snake, camel):
+    """Field of an MCP result under either client: mcp 2.x names it in snake_case, 1.x in camelCase."""
+    return getattr(obj, snake, None) if hasattr(obj, snake) else getattr(obj, camel, None)
+
+
 async def main() -> None:
     # the server runs with the bridge venv, as every registered client starts it
     venv = Path.home() / ".freecad-mcp" / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
@@ -41,14 +46,14 @@ async def main() -> None:
             pcb = _t(await s.call_tool("skill", {"name": "skill-pcb"}))
             assert pcb.startswith("# skill-pcb"), pcb[:80]
             bad = await s.call_tool("skill", {"name": "../SECURITY"})
-            assert getattr(bad, "is_error", False) or "unknown skill" in _t(bad), _t(bad)
+            assert _g(bad, "is_error", "isError") or "unknown skill" in _t(bad), _t(bad)
             print("skill tool: index, one skill, path refused OK")
             res = await s.read_resource("skill://skill-mecha")
             assert "skill-mecha" in res.contents[0].text
             res = await s.read_resource("skill://index")
             assert "skill-cycle" in res.contents[0].text
-            templates = (await s.list_resource_templates()).resource_templates
-            assert any("skill://" in t.uri_template for t in templates)
+            templates = _g(await s.list_resource_templates(), "resource_templates", "resourceTemplates")
+            assert any("skill://" in _g(t, "uri_template", "uriTemplate") for t in templates)
             print("resources skill://index and skill://<name> OK")
             pr = await s.get_prompt("engineering_workflow", {})
             txt = pr.messages[0].content.text
