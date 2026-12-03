@@ -28,7 +28,9 @@ FORMATS = MESH + EXACT + SURFACES
 # the meshing time (43 s -> 109 s on a plate with 1,600 holes) for nothing printable.
 ANGULAR_DEFLECTION = 0.2
 MESH_VOLUME_TOL = 0.01      # relative: a valid solid's mesh stays far below
-EXACT_VOLUME_TOL = 1e-6     # relative: STEP/BREP keep the exact geometry
+EXACT_VOLUME_TOL = 1e-5     # relative: STEP/BREP keep the exact geometry. 1e-6 refused true copies: a
+                            # STEP round trip of lofted B-spline parts moved the computed volume by 3e-6
+                            # to 6e-6 (0.5 mm3 in 179 cm3, integration noise); a wrong part moves it far more
 # the self-intersection test takes 3 s on 800,000 triangles; above this, said, not run
 MAX_SELF_INTERSECTION_FACETS = 2_000_000
 
@@ -94,11 +96,26 @@ def _verify_mesh(tmp: Path, shp, defl: float) -> Dict[str, Any]:
         problems.append(f"volume {v:.6g} mm3: triangles face inwards")
     elif abs(v - want) > MESH_VOLUME_TOL * want:
         problems.append(f"volume {v:.6g} mm3 vs solid {want:.6g} ({100 * (v - want) / want:+.3g} %)")
+    notes = []
     off = _box_problem(m.BoundBox, verify.box(shp), 2 * defl + 1e-3)   # a mesh's box is exact
     if off:
-        problems.append(off)
+        # OCCT's optimal box can bound a trimmed B-spline face by its untrimmed span: 0.22 mm too high on
+        # a fuselage skin whose top was cut away by an intake ramp. Second reference: a fine triangulation
+        # of the faces AS TRIMMED (every vertex lies on the part; chords stay inside by <= its deflection).
+        off2 = _box_problem(m.BoundBox, _fine_box(shp, defl / 5), 2 * defl + 1e-3)
+        if off2:
+            problems.append(off)
+        else:
+            notes.append("the exact (optimal) box over-estimates this part (" + off.split(": ", 1)[1]
+                         + "); the file matches a fine triangulation of its trimmed faces")
     return {"problems": problems, "unchecked": unchecked, "facets": n, "volume": v,
-            "bbox": _bbox(m.BoundBox)}
+            "bbox": _bbox(m.BoundBox), "notes": notes}
+
+
+def _fine_box(shp, defl: float):
+    import MeshPart
+    return MeshPart.meshFromShape(Shape=shp, LinearDeflection=max(defl, 1e-3), AngularDeflection=0.1,
+                                  Relative=False).BoundBox
 
 
 def _write_exact(shp, tmp: Path, ext: str) -> None:
@@ -209,4 +226,6 @@ def summary(r: Dict[str, Any]) -> str:
         line += " | NOT CHECKED: " + "; ".join(r["unchecked"])
     if r.get("advisory"):
         line += " | " + r["advisory"]
+    if r.get("notes"):
+        line += " | " + "; ".join(r["notes"])
     return line

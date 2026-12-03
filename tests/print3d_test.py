@@ -83,6 +83,29 @@ doc.recompute()
 r = export.export("Loft", "out/loft.stl")
 assert r["status"] == "OK" and r["solid_bbox"] == [30, 20, 20], r
 assert all(abs(g - w) < 0.01 for g, w in zip(r["bbox"], (30, 20, 20))), r   # chords: a hair inside
+# OCCT's optimal box can over-estimate a trimmed B-spline part (0.22 mm on a fuselage skin cut by a ramp):
+# the mesh is then checked against a fine triangulation of the trimmed faces, and the note says so. A part
+# with no requirement (the check itself does not read the box then), the box over-estimated by 0.3 mm.
+fr = doc.addObject("Part::Feature", "FreePlate")
+fr.Shape = plate.copy()
+doc.recompute()
+real_box = verify.box
+
+
+def _grown(shp):
+    b = FreeCAD.BoundBox(real_box(shp))
+    b.ZMax += 0.3
+    return b
+
+
+verify.box = _grown
+try:
+    r = export.export("FreePlate", "out/free.stl")
+    assert r["status"] == "OK" and r["notes"] and "over-estimates" in r["notes"][0], r
+    assert "over-estimates" in export.summary(r), export.summary(r)
+finally:
+    verify.box = real_box
+Path(r["path"]).unlink()
 print("export STL/3MF: placed, measured, relative path in the project: OK")
 
 # --- refusals leave nothing behind ---
