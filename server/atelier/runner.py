@@ -64,7 +64,8 @@ def _sha(data: bytes) -> str:
 
 def adapter_hash(adapter: str) -> str:
     h = hashlib.sha256()
-    for f in (ADAPTERS / f"{adapter}.py", ADAPTERS / "_common.py", ADAPTERS / "_entry.py"):
+    helpers = sorted(ADAPTERS.glob(f"_{adapter}_*.py"))        # e.g. _lbm_cuda.py, _lbm_tess.py
+    for f in (ADAPTERS / f"{adapter}.py", ADAPTERS / "_common.py", ADAPTERS / "_entry.py", *helpers):
         h.update(f.read_bytes())
     return h.hexdigest()
 

@@ -98,3 +98,60 @@ duct when laminar and developed), probe `p/u/T_probeN`, `T_max_C`/`T_min_C` (Elm
 | Elmer flow + heat, same channel, heat source, walls 0 degC: u_max/u_mean, f Re, centre T | White; Incropera eq. 3.42 | 1.4979, 96.03, 49.92 degC (exact 50) | 1 % |
 
 Each case must also report `converged = 1`.
+
+## GPU: lattice Boltzmann (`cfd_lbm`, `cfd_lbm_shape`)
+Adapter `server/adapters/lbm.py`, env `ai`, GPU twin `ai-gpu`. Pass `params.device="gpu"`. It is the
+fast path for big 3-D runs. On the GPU one fused CUDA kernel does a whole time step (stream, bounce-back,
+open boundaries, collision). `storage`:
+- `auto` (default): fp16 for LES runs with a lattice speed >= 0.03, else fp32.
+- `fp16`: populations stored as (f - w) x 1024 in 16 bits, every computation in 32 bits. The sphere
+  Cd moves 0.1 %, but a slow laminar duct loses 3-5 % on f Re.
+- `fp32`: fused kernel, full storage.
+- `legacy`: the older two-kernel path.
+On a 20 M-cell intake: two-kernel fp32 4.7, fused fp32 8.3, fused fp16 11.7 G cell updates/s. On the CPU it is capped at
+6 M cells and is slow.
+- Same geometry and face roles as `cfd_su2` (`inlet`, `outlet`, `farfield`, `symmetry`, `slip`,
+  `roles`, `face_info`, `domain`). Open faces must be planar and normal to x, y or z.
+- `mesh_size` (mm) IS the lattice spacing: give at least 24 cells across the smallest passage. The
+  staircase wall over-predicts drag when coarse: sphere Cd 1.18 at 16 cells per D, 1.13 at 24.
+- `velocity_m_s` (+ `aoa_deg`), `inlet_velocity_m_s`, `outlet_mass_flow_kg_s` (a fan face as a sink,
+  density servoed), `lattice_velocity` (0.04-0.05; lower for long laminar ducts, the scheme is
+  weakly compressible), `les` (default true, Smagorinsky 0.10), `flow_throughs` or `steps`,
+  `average_fraction`, `window_tol`.
+- Forces: `force_walls_N` (gauge momentum exchange), `force_boxes` {name: [xmin..zmax] mm},
+  `internal_region` {"axis": "x", "from_mm": 467}: walls wetted by the air that reaches the outlet
+  without crossing that plane (`force_internal_N`) versus the rest (`force_external_N`, for example
+  the outside drag of an intake hump). A half model gives half the force.
+- Outlet values: `outlet_mass_flow_kg_s`, `outlet_pt_loss_Pa` (against the far-field total pressure),
+  `outlet_pt_loss_over_q`, `outlet_DC60`, `outlet_reverse_pct`; inlets report `pt_in_mass_weighted_Pa`.
+- Unsteady by nature: values are time averages. `converged` = 1 when the two halves of the
+  averaging window agree within `window_tol`: outlet total pressure over its q, or the x force
+  without an outlet. Files: `flow.vti` (ParaView), `slices` PNGs, `summary.json` with the history.
+- No wall model: at 1 mm the boundary layers are not resolved. Trust differences between variants
+  and separation patterns more than absolute skin friction.
+- References (GPU twin, 3/3): laminar square duct f Re 57.71 (56.91) and u_max/u_mean 2.091 (2.096);
+  sphere Re 100, 24 cells per D, Cd 1.129 in fp32 and 1.128 in fp16 (1.087, within 6 %), same as the
+  two-kernel path. On an edge or corner of the box (several open faces) a boundary cell extrapolates from
+  the diagonal inner cell; with the plain inner cell (another boundary cell, not yet corrected in a single
+  pass) a 20 M-cell intake run diverged at the far corners. On an edge of a velocity face and a pressure
+  face both the velocity and the density are imposed: either one alone diverged along that edge in a
+  static run (0.5 m/s against a fan's suction). A diverged run names its first bad cells (mm).
+
+### Whole assembly, part by part (`cfd_lbm_parts`)
+For a whole aircraft or vehicle made of many printed parts. Input `parts_npz` (nodes, tris, tri_part, names;
+optional keep_nodes / keep_tris = an air volume to keep, such as a duct). `box_mm`
+[x0, x1, y0, y1, z0, z1], `mesh_size`, `symmetry` (["ymin"] half model, + "zmin" = slip ground for a
+ground roll), `sideslip_deg` (needs the full model), `velocity_m_s`, `aoa_deg`.
+- Voxels per part: ray parity plus surface cells (longest-edge bisection), so thin printed walls stay closed.
+- `fill`: boxes `{box_mm}` (plug slots and gaps) and cylinders `{axis, from_mm, to_mm, center, radius_mm}`;
+  `engine: true` puts them in the "(filled: engine...)" bucket, kept out of the drag.
+- `fill_enclosed` {axes, keep_cylinders}: fills hollow insides (wings, fuselage, wheel wells) slice by
+  slice; without it a fan sink sucks through every leak (Stilet: drag -60 N).
+- `discs`: `outlet` (fan face, sink) and `inlet` with `mass_flow_kg_s` (jet at the real nozzle exit;
+  a jet in a cramped 2.5 mm chamber put Cp 5-14 on the nozzle walls).
+- Outputs: `force_parts_N` per part, `force_parts_halves_N` (two halves of the window: the honest
+  margin), `surface_cp.npy` (Cp at each vertex, NaN where no air), Cp or speed `slices`.
+- Read it: total drag stable to about 1 N between halves on the Stilet at 2.5 mm, but the split
+  between parts and the lift swing by several N (slow unsteady modes). The absolute drag is
+  overestimated (staircase, no wall model): compare variants at the same mesh, run 6 flow-throughs
+  with `average_fraction` 0.5, `lattice_velocity` 0.05 (0.07 diverged at the jet).

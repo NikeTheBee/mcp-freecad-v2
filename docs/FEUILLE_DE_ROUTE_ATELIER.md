@@ -856,6 +856,77 @@ KiCad.KiCad`), l'adaptateur trouve `kicad-cli` et ne s'active qu'après ses cas 
     donne exactement le même résultat qu'en série ;
   - CalculiX et BLAS : threads du profil (cœurs physiques − 1).
 
+### CFD sur GPU : Boltzmann sur réseau (2026-11-30)
+
+- **Pourquoi :** SU2 8.6 pour Windows ne calcule que sur le processeur. Son mode CUDA est
+  expérimental, réservé à Linux et doit être recompilé. Sur l'entrée d'air du Stilet, un calcul
+  prenait environ 10 min sur 8 fils pour 0,4 million de mailles de 5 mm, et ne convergeait pas en
+  vitesse.
+- **Adaptateur `lbm`** (`server/adapters/lbm.py`), sortes `cfd_lbm` (géométrie) et `cfd_lbm_shape`
+  (conduit carré, sphère) :
+  - modèle D3Q19, collision BGK régularisée et viscosité de sous-maille de Smagorinsky ;
+  - parois par rebond à mi-maille ; symétrie et glissement par fantômes miroirs ; entrées et
+    sorties par extrapolation hors équilibre ;
+  - un ventilateur peut être une sortie à débit imposé (densité asservie) ;
+  - parois séparées en intérieur et extérieur (remplissage depuis la sortie, borné par un plan),
+    pour isoler la traînée externe d'une entrée d'air.
+- **Sorte `cfd_lbm_parts` (assemblage pièce par pièce) :** un avion complet donné par les triangles
+  de ses pièces (npz). Demi-modèle ou modèle entier, sol glissant pour le roulage, dérapage pour un
+  virage. Parois minces imprimées fermées, intérieurs creux remplis tranche par tranche, disques de
+  ventilateur (puits) et de jet (débit imposé). Force sur chaque pièce (et sur les deux moitiés de la
+  fenêtre de moyenne), Cp à chaque sommet de la surface, coupes. Premier usage : Stilet base contre v4
+  à 35 m/s, traînée 22,8 ± 0,6 N contre 19,2 ± 0,7 N.
+- **Rien à télécharger :** environnement `ai` (PyTorch), jumeau `ai-gpu` (PyTorch CUDA déjà
+  installé).
+  - Les noyaux CUDA (advection, collision, conditions aux limites) sont compilés à la volée par
+    NVRTC, livré avec PyTorch, et lancés par l'API pilote via ctypes (`_lbm_cuda.py`).
+  - La triangulation de la BREP se fait dans l'environnement `sim` avec Gmsh (`_lbm_tess.py`).
+  - `runner.adapter_hash` inclut désormais les fichiers `_<adaptateur>_*.py`.
+- **Cas de référence (jumeau GPU validé 2/2) :**
+
+  | Cas | Résultat | Attendu (source) | Tolérance |
+  |---|---|---|---|
+  | Conduit carré laminaire, Re 20 | f·Re 57,7, u_max/u_moy 2,091 | 56,91 et 2,096 (Shah & London) | 4 % et 3 % |
+  | Sphère, Re 100, 24 mailles par diamètre | Cd 1,129 (1,128 en 16 bits) | 1,087 (Clift, Grace & Weber) | 6 % |
+
+  La sphère en marches d'escalier surestime le Cd : 1,18 à 16 mailles par diamètre. Il faut au
+  moins 24 mailles à travers le plus petit passage.
+- **Noyau fusionné et stockage 16 bits (même jour) :**
+  - un seul noyau par pas (advection, rebond, entrées et sorties, collision) au lieu de deux plus
+    des opérations PyTorch ;
+  - populations stockées en écart à l'équilibre × 1024, en demi-précision IEEE (comme FluidX3D),
+    calculs en 32 bits ; option `storage` : `auto`, `fp16`, `fp32` ou `legacy` ;
+  - sphère : Cd 1,129 en 32 bits et 1,128 en 16 bits, comme l'ancien chemin ;
+  - défaut trouvé sur l'entrée d'air du Stilet (20 M mailles) : tous les calculs divergeaient ; une
+    maille d'arête ou de coin du domaine (plusieurs faces ouvertes) extrapolait depuis une maille de
+    face pas encore corrigée ; corrigé par une voisine intérieure diagonale par maille ; à 0,5 m/s,
+    la divergence restait sur l'arête entre la face d'entrée (vitesse imposée) et une face de pression :
+    on y impose les deux, vitesse et densité, comme le faisait l'ancien chemin en série ; un calcul
+    divergent donne maintenant la position de ses premières mailles fautives ;
+  - entrée d'air, 20 M mailles : 4,7 milliards de mailles par seconde (deux noyaux, 32 bits), 8,3
+    (fusionné, 32 bits), 11,7 (fusionné, 16 bits) ;
+  - conduit laminaire lent (vitesse de réseau 0,01) : f·Re perd 4,5 % en 16 bits, d'où le choix
+    `auto` : 16 bits seulement pour la LES avec une vitesse de réseau d'au moins 0,03 ;
+  - troisième cas de référence ajouté, la sphère forcée en 16 bits ; validation 3 sur 3 ;
+  - temps, carte libre :
+
+    | Cas | Avant | 32 bits fusionné | 16 bits fusionné |
+    |---|---|---|---|
+    | Sphère | 61 s | 29,5 s | 20 s |
+    | Conduit | 20,5 s | 14,8 s | — |
+- **Porte d'export (`freecad_layers/export.py`, accord du propriétaire le 2026-11-30) :**
+  - tolérance de volume STEP/BREP de 1e-6 à 1e-5 : un aller-retour STEP de pièces lissées
+    déplaçait le volume de 3 à 6 millionièmes ;
+  - pour un maillage, si la boîte « optimale » d'OCCT surestime une face B-spline découpée, comparaison
+    avec la boîte d'une triangulation fine des faces découpées (note dans le résumé) ;
+  - test ajouté dans `tests/print3d_test.py` ;
+  - un écart réel reste refusé : le STEP de Fus_T3 du Stilet bouge de 9,5 mm³ à cause d'une arête de
+    tolérance 9 µm, la pièce est fournie en BREP.
+- **Vitesse (première version) :** 2,3 à 3,1 milliards de mailles mises à jour par seconde sur la RTX 5090, soit 5 fois
+  plus vite que la même méthode en PyTorch seul. Entrée d'air du Stilet : 19 millions de mailles de
+  1 mm, 55 000 pas, environ 8 min, moyennes convergées. Pour rester faiblement compressible, la
+  vitesse de réseau reste à 0,04 ou 0,05 au plus.
+
 **Test d'acceptation :** un exercice réel d'école d'ingénieur, l'exercice de la Sorbonne fourni
 par le propriétaire, traité de bout en bout : modèle, simulations, vérifications, rapport.
 
@@ -864,6 +935,40 @@ par le propriétaire, traité de bout en bout : modèle, simulations, vérificat
 - un réseau de neurones ne commande jamais un vrai moteur ;
 - l'IA n'enregistre jamais de pickle : export ONNX seulement, et un `.pt` ou `.pkl` fourni est
   refusé.
+
+
+### Estimateur de durée des calculs et des opérations (à faire, demandé le 2026-12-03)
+**Pourquoi :** aujourd'hui l'utilisateur attend sans savoir combien de temps. Les durées annoncées
+sont des estimations à la main : « environ 12 h » pour la série de l'avion complet du Stilet, alors
+que chaque calcul mesuré prend 12 à 13 min. Il faut un chiffre fiable avant de lancer, puis une
+heure de fin qui se recale pendant le calcul.
+
+**Ce qui existe déjà :** chaque calcul enregistre son coût réel : `elapsed_s`, mailles, pas,
+`mlups`, appareil (CPU/GPU) et fils. Exemple, Stilet à 2,5 mm sur la RTX 5090 :
+57 millions de mailles, environ 12,5 milliards de mises à jour de maille par seconde, 640 à 730 s
+de calcul et 60 à 70 s de préparation (voxels, remplissage).
+
+**À construire :**
+1. **Historique** des durées par kind, appareil et profil matériel, dans le dossier de l'atelier
+   (`timings.jsonl`). Chaque calcul y ajoute une ligne, avec ce qu'il avait estimé et ce qu'il a
+   mesuré.
+2. **Modèle de coût par famille :**
+   - Boltzmann : préparation (triangles, mailles) + mailles × pas / débit mesuré de l'appareil.
+     Les pas viennent de `flow_throughs`, de la longueur de la boîte, de `lattice_velocity` et
+     de `mesh_size`, plafonnés par `max_steps`.
+   - SU2, OpenFOAM, CalculiX : degrés de liberté × itérations, recalés sur l'historique.
+   - Opérations FreeCAD (booléens, exports, maillages, contrôles) : nombre de faces et de
+     triangles.
+   - Sans historique : ordre de grandeur annoncé comme tel.
+3. **Avant de lancer :** `simulate(..., params={"estimate_only": true})`, ou un outil
+   `estimate`. Il donne la durée avec sa fourchette, la mémoire (GPU et RAM) et le disque. Pour
+   une série : durée totale et heure de fin.
+4. **Pendant le calcul :** l'état du job donne l'avancement (pas faits / pas prévus), le débit
+   mesuré et l'heure de fin recalée.
+5. **Après le calcul :** écart entre estimation et mesure, affiché, puis réinjecté dans le
+   modèle. Objectif : ±15 % dès 3 calculs du même kind sur la même machine.
+6. **Test :** estimation contre mesure sur les cas de référence de chaque kind. Un écart de plus
+   de 50 % fait échouer le test.
 
 ---
 
